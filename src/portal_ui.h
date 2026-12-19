@@ -21,6 +21,7 @@ const uint16_t LIGHT_BLUE = 0x5D7F;
 const uint16_t WHITE = 0xFFFF;
 const uint16_t LIGHT_GREY = 0xBDF7;
 const uint16_t GREY = 0x8410;
+const uint16_t IMPACT = 0xE21F;       // the "~" of a service that depends on something in maintenance: violet, none of the above
 const uint16_t TRACK = 0x2104;        // the empty part of a bar
 
 // Colour for a portal::Status (dot, tag, counts); a banner uses the same colour as its background.

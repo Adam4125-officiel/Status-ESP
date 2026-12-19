@@ -355,6 +355,26 @@ static void testGpusAndTheLargestRequest() {
     CHECK(w.vms.present && w.vms.n == MAX_VM_ITEMS && w.services.n == MAX_SERVICE_ITEMS && w.resources.gpuN == MAX_GPU_ITEMS);
   }
 
+  // Plus impact=1 with every one of the 40 listed services impacted (portal >= 2.2.0): `"imp":[0,1,...,39]`. The
+  // portal measures 9,031 bytes for its own worst case; this one is built differently but must stay under the
+  // same ceiling, which MAX_BODY in portal.cpp equals.
+  {
+    std::string imp = ",\"imp\":[";
+    for (int i = 0; i < 40; i++) imp += std::string(i ? "," : "") + std::to_string(i);
+    imp += "]";
+    std::string with = withVms;
+    size_t at = with.find("]},\"incidents\"");
+    CHECK(at != std::string::npos);
+    with.insert(at + 1, imp);
+    printf("largest document with the VMs and impact=1: %zu bytes\n", with.size());
+    CHECK(with.size() <= 9216);
+    Summary w;
+    char werr[64];
+    CHECK(parse(with, SEC_ALL, w, werr, sizeof(werr)) == PARSE_OK);
+    CHECK(w.services.n == MAX_SERVICE_ITEMS && w.vms.n == MAX_VM_ITEMS);
+    for (uint8_t i = 0; i < MAX_SERVICE_ITEMS; i++) CHECK(serviceImpacted(w, i));
+  }
+
   Summary s;
   char err[64];
   CHECK(parse(j, SEC_ALL, s, err, sizeof(err)) == PARSE_OK);
@@ -495,6 +515,70 @@ static void testVms() {
   CHECK(parse(worst, SEC_VMS, s, err, sizeof(err)) == PARSE_OK && s.vms.n == MAX_VM_ITEMS);
 }
 
+// The maintenance impact marker (portal >= 2.2.0): `"imp":[0,3,7]` in the services section, positions in its `items`.
+static std::string impAnswer(const char *imp, const char *items) {
+  return std::string("{\"v\":1,\"now\":\"2026-10-06T12:00:00Z\",\"site\":\"H\",\"overall\":\"operational\",\"services\":{\"total\":4,\"operational\":4,") +
+         (imp ? std::string("\"imp\":") + imp + "," : std::string()) + "\"items\":[" + items + "]}}";
+}
+
+static const char FOUR_OK[] =
+    "{\"name\":\"Jellyfin\",\"status\":\"operational\",\"ms\":45},{\"name\":\"Sonarr\",\"status\":\"operational\"},"
+    "{\"name\":\"Radarr\",\"status\":\"operational\"},{\"name\":\"Seerr\",\"status\":\"slow\",\"ms\":1800}";
+
+static void testImpact() {
+  Summary s;
+  char err[64];
+  auto impacted = [&](const std::string &body, uint8_t sections = SEC_SERVICES) {
+    std::string out;
+    CHECK(parse(body, sections, s, err, sizeof(err)) == PARSE_OK);
+    for (uint8_t i = 0; i < s.services.n; i++) out += serviceImpacted(s, i) ? '1' : '0';
+    return out;
+  };
+
+  // A portal that sends it: bits land on the right items, status and the rest are untouched.
+  CHECK(impacted(impAnswer("[0,3]", FOUR_OK)) == "1001");
+  CHECK(s.services.n == 4 && s.services.items[0].status == ST_OPERATIONAL && s.services.items[0].ms == 45);
+  CHECK(s.services.items[3].status == ST_SLOW && s.overall == ST_OPERATIONAL);
+  CHECK(impacted(impAnswer("[2]", FOUR_OK)) == "0010");
+  CHECK(impacted(impAnswer("[3,1,0]", FOUR_OK)) == "1101");   // order does not matter to us
+
+  // An older portal never sends it (the parameter is ignored), and a newer one may send nothing: nothing is marked.
+  CHECK(impacted(impAnswer(nullptr, FOUR_OK)) == "0000");
+  CHECK(impacted(impAnswer("[]", FOUR_OK)) == "0000");
+
+  // Anything that is not a list of in-range whole numbers is ignored, never an error: the answer still parses.
+  CHECK(impacted(impAnswer("[9,4,100,127,128,5000,-1,-3]", FOUR_OK)) == "0000");   // out of range
+  CHECK(impacted(impAnswer("[1.5,2.5,\"1\",true,null,{},[0],1]", FOUR_OK)) == "0100");   // only the 1 is a whole number
+  CHECK(impacted(impAnswer("1", FOUR_OK)) == "0000");
+  CHECK(impacted(impAnswer("\"0,1\"", FOUR_OK)) == "0000");
+  CHECK(impacted(impAnswer("null", FOUR_OK)) == "0000");
+  CHECK(impacted(impAnswer("{\"0\":1}", FOUR_OK)) == "0000");
+  CHECK(impacted(impAnswer("[0,0,0,0,0]", FOUR_OK)) == "1000");   // a repeat is harmless
+
+  // Positions are the portal's own: an item this firmware skips (a status it does not know) still counts, so the
+  // marker lands on the item the portal meant and not on its neighbour.
+  CHECK(impacted(impAnswer("[2]", "{\"name\":\"A\",\"status\":\"operational\"},{\"name\":\"Odd\",\"status\":\"on fire\"},"
+                                 "{\"name\":\"C\",\"status\":\"operational\"},{\"name\":\"D\",\"status\":\"down\"}")) == "010");
+  CHECK_STR(s.services.items[1].name, "C");
+  CHECK(!serviceImpacted(s, 0) && serviceImpacted(s, 1) && !serviceImpacted(s, 2));
+
+  // Without the services section, or with the section off, there is nothing to mark.
+  CHECK(impacted(impAnswer("[0,1,2,3]", FOUR_OK), SEC_INCIDENTS) == "");
+  CHECK(!s.services.present);
+
+  // A stale `impacted` bit never survives into the next parse of the same Summary.
+  CHECK(impacted(impAnswer("[0,1,2,3]", FOUR_OK)) == "1111");
+  CHECK(impacted(impAnswer(nullptr, FOUR_OK)) == "0000");
+  CHECK(!serviceImpacted(s, 0) && !serviceImpacted(s, 200));   // an index past the end is "no"
+
+  // More items than this firmware keeps: `imp` pointing at the dropped ones is harmless.
+  std::string many;
+  for (int i = 0; i < 50; i++) many += std::string(i ? "," : "") + "{\"name\":\"s" + std::to_string(i) + "\",\"status\":\"operational\"}";
+  std::string manyImp = impAnswer("[0,39,40,49]", many.c_str());
+  CHECK(parse(manyImp, SEC_SERVICES, s, err, sizeof(err)) == PARSE_OK);
+  CHECK(s.services.n == MAX_SERVICE_ITEMS && serviceImpacted(s, 0) && serviceImpacted(s, 39) && !serviceImpacted(s, 1));
+}
+
 static void testTimestamps() {
   CHECK(parseTimestamp("2026-10-06T12:00:00Z") == 1791288000u);
   CHECK(parseTimestamp("2000-02-29T00:00:00Z") == 951782400u);
@@ -597,7 +681,7 @@ static void testFuzz() {
   char err[64];
   int ok = 0, refused = 0;
   for (int iter = 0; iter < 30000; iter++) {
-    std::string m = iter % 3 == 2 ? VMS_ANSWER : EXAMPLE;
+    std::string m = iter % 4 == 3 ? impAnswer("[0,2,3,40]", FOUR_OK) : iter % 3 == 2 ? VMS_ANSWER : EXAMPLE;
     int edits = 1 + rand() % 6;
     for (int e = 0; e < edits; e++) {
       size_t at = (size_t)rand() % m.size();
@@ -614,6 +698,7 @@ static void testFuzz() {
       ok++;
       CHECK(s.services.n <= MAX_SERVICE_ITEMS && s.incidents.n <= MAX_INCIDENT_ITEMS);
       CHECK(strlen(s.site) <= MAX_SITE);
+      for (uint8_t b = s.services.n; b < MAX_SERVICE_ITEMS; b++) CHECK(!serviceImpacted(s, b));   // never a bit past the last item
       CHECK(s.vms.n <= MAX_VM_ITEMS && s.vms.running <= s.vms.total && s.vms.n <= s.vms.total);
       for (uint8_t v = 0; v < s.vms.n; v++) CHECK(strlen(s.vms.items[v].name) <= MAX_VM_NAME && s.vms.items[v].kind <= VM_BUSY);
     } else {
@@ -633,6 +718,7 @@ int main() {
   testLargest();
   testGpusAndTheLargestRequest();
   testVms();
+  testImpact();
   testTimestamps();
   testFold();
   testUrl();

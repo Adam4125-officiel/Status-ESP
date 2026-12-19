@@ -1131,6 +1131,105 @@ static void testVmsWorstCase() {
 }
 
 // An answer with a section the firmware does not know, or fields it does not use, changes nothing.
+// ---- Services that depend on something in maintenance (portal >= 2.2.0, "imp") ------------------------------------
+
+// The colour a string was drawn in (the first time), 0xFFFE when it was not drawn.
+static uint16_t fgOf(const char *s) {
+  for (size_t i = 0; i < tft.drawn.size(); i++)
+    if (tft.drawn[i] == s) return tft.drawnFg[i];
+  return 0xFFFE;
+}
+
+static int countDrawn(const char *s) {
+  int n = 0;
+  for (const std::string &d : tft.drawn) n += d == s;
+  return n;
+}
+
+// services=all, the portal's own item order; `imp` is given as text so each scenario states its own.
+static std::string impactAnswer(const char *imp) {
+  return std::string("{\"v\":1,\"now\":\"2026-10-06T12:00:00Z\",\"site\":\"H\",\"overall\":\"maintenance\","
+                     "\"services\":{\"total\":4,\"operational\":2,\"slow\":1,\"maintenance\":1,") +
+         (imp ? std::string("\"imp\":") + imp + "," : std::string()) +
+         "\"items\":[{\"name\":\"Nas\",\"status\":\"maintenance\"},{\"name\":\"Jellyfin\",\"status\":\"operational\",\"ms\":45},"
+         "{\"name\":\"Sonarr\",\"status\":\"operational\"},{\"name\":\"Seerr\",\"status\":\"slow\",\"ms\":1800}]}}";
+}
+
+static void testImpactMarker() {
+  // Jellyfin (operational) and Seerr (slow) depend on the NAS, which is in maintenance.
+  defaults();
+  beginFrame("portal_impact");
+  install(impactAnswer("[1,3]"), SEC_SERVICES);
+  tft.resetStats();
+  show(screenPortalEnter, screenPortalUpdate);
+  CHECK(countDrawn("~") == 2);
+  CHECK(fgOf("~") == portal_ui::IMPACT);
+  CHECK(portal_ui::IMPACT != portal_ui::LIGHT_BLUE && portal_ui::IMPACT != portal_ui::BLUE && portal_ui::IMPACT != portal_ui::YELLOW &&
+        portal_ui::IMPACT != portal_ui::ORANGE && portal_ui::IMPACT != portal_ui::RED && portal_ui::IMPACT != portal_ui::GREEN &&
+        portal_ui::IMPACT != portal_ui::GREY && portal_ui::IMPACT != portal_ui::LIGHT_GREY);
+  // Status stays the status: the tags keep their words, and every name is still there in white.
+  CHECK(drew("45ms OK") && drew("1.8s SLOW") && drew("MAINT"));
+  CHECK(drew("Jellyfin") && drew("Seerr") && drew("Nas") && drew("Sonarr"));
+  CHECK(fgOf("Jellyfin") == TFT_WHITE);
+  CHECK(fgOf("45ms OK") == portal_ui::GREEN && fgOf("1.8s SLOW") == portal_ui::YELLOW);
+  CHECK(drew("OK 2") && drew("SLOW 1") && drew("MAINT 1"));   // the counts are the portal's, untouched
+  expectClean("portal, impact marker");
+
+  // Nothing changed: not one drawing call.
+  tft.resetStats();
+  screenPortalUpdate(false);
+  CHECK(tft.ops == 0);
+
+  // The marker appears and goes away by itself: only that row is redrawn, the others are not.
+  g_ms += 1000;
+  install(impactAnswer("[1]"), SEC_SERVICES);
+  tft.resetStats();
+  screenPortalUpdate(false);
+  CHECK(drew("Seerr") && !drew("Jellyfin") && !drewContaining("~"));   // Seerr loses its marker, Jellyfin is unchanged
+  expectClean("portal, impact marker removed");
+  g_ms += 1000;
+  install(impactAnswer("[1,2]"), SEC_SERVICES);
+  tft.resetStats();
+  screenPortalUpdate(false);
+  CHECK(drew("Sonarr") && countDrawn("~") == 1 && !drew("Jellyfin") && !drew("Seerr"));
+  expectClean("portal, impact marker added");
+
+  // An older portal (no `imp`), an empty one and a nonsense one look exactly like today: no marker anywhere.
+  const char *none[] = {nullptr, "[]", "\"x\"", "{}", "[99,-1,\"a\"]"};
+  for (const char *imp : none) {
+    defaults();
+    install(impactAnswer(imp), SEC_SERVICES);
+    tft.resetStats();
+    show(screenPortalEnter, screenPortalUpdate);
+    CHECK(!drewContaining("~") && drew("Jellyfin") && drew("45ms OK"));
+    expectClean("portal, no impact marker");
+  }
+
+  // The widest name still fits next to the marker, and the marker never pushes anything off the safe area.
+  defaults();
+  install("{\"v\":1,\"now\":\"2026-10-06T12:00:00Z\",\"site\":\"H\",\"overall\":\"slow\","
+          "\"services\":{\"total\":1,\"slow\":1,\"imp\":[0],\"items\":[{\"name\":\"WWWWWWWWWWWWWWWWWWWWWWWW\",\"status\":\"slow\",\"ms\":65535}]}}", SEC_SERVICES);
+  tft.resetStats();
+  show(screenPortalEnter, screenPortalUpdate);
+  CHECK(countDrawn("~") == 1 && drew("65s SLOW"));
+  expectClean("portal, widest name with the marker");
+
+  // A full page where every row is impacted (the worst case for the marker): still clean.
+  defaults();
+  {
+    std::string j = "{\"v\":1,\"now\":\"2026-10-06T12:00:00Z\",\"site\":\"H\",\"overall\":\"slow\",\"services\":{\"total\":40,\"slow\":40,\"imp\":[";
+    for (int i = 0; i < 40; i++) j += std::string(i ? "," : "") + std::to_string(i);
+    j += "],\"items\":[";
+    for (int i = 0; i < 40; i++) j += std::string(i ? "," : "") + "{\"name\":\"WWWWWWWWWWWWWWWWWWWWWWWW\",\"status\":\"slow\",\"ms\":65535}";
+    j += "]}}";
+    install(j, SEC_SERVICES);
+    tft.resetStats();
+    show(screenPortalEnter, screenPortalUpdate);
+    CHECK(countDrawn("~") >= 6);
+    expectClean("portal, every row impacted");
+  }
+}
+
 static void testNewerPortal() {
   defaults();
   install(variant("\"announcements\"", "\"future\":{\"x\":[1,2,3]},\"announcements\""));
@@ -1157,6 +1256,7 @@ int main() {
   testVmsPaging();
   testVmsNotices();
   testVmsWorstCase();
+  testImpactMarker();
   testNewerPortal();
   beginFrame("");
   printf("%d checks, %d failed\n", checks, failures);

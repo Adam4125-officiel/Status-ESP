@@ -5,6 +5,21 @@ All notable changes to this project are documented in this file. The format foll
 changes the first, second and third number, and what a `-rc.N` pre-release is) is in
 [docs/releasing.md](docs/releasing.md).
 
+## [1.3.0-rc.1] - 2026-12-19
+
+Release candidate, not yet tested on the device. **Needs Status-Portal 2.2.0 or newer for the new marker** (release the
+portal first); against an older portal the firmware behaves exactly as 1.2.0.
+
+### Added
+- **A marker for services that a maintenance impacts.** Status-Portal 2.2.0 reports the services that depend, directly
+  or through other services, on something in maintenance (their own status is unchanged). The Status-Portal screen
+  now draws a violet `~` ahead of the name of each of them, while the dot and the tag keep the service's own status
+  colour. The request gains `impact=1` and the parser reads the one optional `"imp":[0,3,7]` field of the `services`
+  section (positions in its list), storing one bit per service. An older portal ignores the parameter and sends no
+  `imp`; a missing, empty, out-of-range or malformed `imp` is ignored. Covered by new PC tests (parser, the worst
+  case at the answer ceiling, a fuzzer, and the screen: marker, redraw of one row, no marker, widest name).
+  Size: `firmware.bin` 513,712 bytes (+608), static RAM 42,756 (+20).
+
 ## [1.2.0] - 2026-11-16
 
 Promoted from `1.2.0-rc.1` (the same build with a new version string) after the owner installed it on their device and

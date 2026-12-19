@@ -107,6 +107,7 @@ class TFT_eSPI {
   long fills = 0;                     // fillScreen() calls
   int violations = 0;                 // see the header
   std::vector<std::string> drawn;     // every string drawn, in order
+  std::vector<uint16_t> drawnFg;      // the text colour each of them was drawn in
   std::vector<std::string> problems;  // what each violation was
   std::vector<TFT_Box> boxes;         // the glyph box of every string (without its padding)
   std::vector<TFT_Box> shapes;        // the bounding box of every filled circle, rounded rectangle, triangle and line
@@ -117,6 +118,7 @@ class TFT_eSPI {
     ops = fills = 0;
     violations = 0;
     drawn.clear();
+    drawnFg.clear();
     problems.clear();
     boxes.clear();
     shapes.clear();
@@ -147,6 +149,7 @@ class TFT_eSPI {
   int16_t drawString(const char *s, int32_t x, int32_t y, uint8_t font) {
     ops++;
     drawn.push_back(s);
+    drawnFg.push_back(fg_);
     const int cw = textWidth(s, font), h = tftFontHeight(font);
     const int span = pad_ > cw ? pad_ : cw;   // what gets painted: the padding box, or the text if wider
     int x0 = (int)x;

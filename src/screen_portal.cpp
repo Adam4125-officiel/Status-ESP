@@ -6,7 +6,8 @@
 //   y  62..     rows of 20 px, eight of them (seven when there is a ticker): the services that are not
 //               operational, then the open incidents, then the maintenance in progress or coming up.
 //               Each group gets rows in turn until they run out; a group that does not fit ends in a
-//               "+N more" row
+//               "+N more" row. A service that depends on something in maintenance (Status-Portal >= 2.2.0) keeps its
+//               own status and colour and gets a violet "~" ahead of its name
 //   y 206..222  announcements: one line, or a slow ticker when it does not fit, 8 px from the sides. Not
 //               lower: the plastic over a SmallTV-Ultra's glass hides the last 16 px (CLAUDE.md, section 12)
 //
@@ -36,6 +37,7 @@ const int16_t TICKER_Y = 206;             // the seven rows end at 202
 const int16_t TICKER_X = 8;               // the left edge of the scrolling text, clear of the plastic
 const int16_t GLYPH_W = 16;                // the cell left of the text: a dot, "!" or "M"
 const int16_t TEXT_X = 18, TEXT_W = 152;
+const int16_t MARK_W = 10;                 // the "~" of an impacted service (8 px in font 2) and a gap, ahead of its name
 const int16_t TAG_RIGHT = 238, TAG_W = 66;
 
 enum Glyph : uint8_t { G_NONE = 0, G_DOT, G_BANG, G_MAINT };
@@ -46,6 +48,7 @@ struct Row {
   uint16_t color;      // dot / glyph
   uint16_t tagColor;
   uint8_t glyph;
+  bool impacted;       // "~" ahead of the name: it depends on something in maintenance (its status is what it is)
 };
 
 Row rows[ROWS_MAX];                        // what the screen should show now
@@ -111,6 +114,7 @@ uint32_t rowSignature(const Row &r) {
   h = hashBytes(h, &r.color, sizeof(r.color));
   h = hashBytes(h, &r.tagColor, sizeof(r.tagColor));
   h = hashBytes(h, &r.glyph, sizeof(r.glyph));
+  h = hashBytes(h, &r.impacted, sizeof(r.impacted));
   return h ? h : 1;
 }
 
@@ -256,12 +260,14 @@ void serviceTag(char *out, size_t cap, const portal::Service &s) {
 }
 
 // Adds a row, if it belongs to the current page and there is room.
-Row *addRow(uint8_t capacity, uint8_t glyph, uint16_t color, const char *text, const char *tag, uint16_t tagColor) {
+Row *addRow(uint8_t capacity, uint8_t glyph, uint16_t color, const char *text, const char *tag, uint16_t tagColor,
+            bool impacted = false) {
   uint16_t index = rowSeen++;
   if (index < rowSkip || rowCount >= capacity) return nullptr;
   Row &r = rows[rowCount++];
   memset(&r, 0, sizeof(r));
-  portal_ui::fitText(r.text, sizeof(r.text), text, TEXT_W, 2);
+  r.impacted = impacted;
+  portal_ui::fitText(r.text, sizeof(r.text), text, impacted ? TEXT_W - MARK_W : TEXT_W, 2);
   strlcpy(r.tag, tag, sizeof(r.tag));
   r.color = color;
   r.tagColor = tagColor;
@@ -289,7 +295,9 @@ void buildPage(const Summary &d, uint8_t capacity, uint32_t now) {
       const portal::Service &s = d.services.items[i];
       if (s.status != portal::ST_OPERATIONAL) listedNotOk++;
       serviceTag(tag, sizeof(tag), s);
-      addRow(capacity, G_DOT, portal_ui::statusColor(s.status), s.name, tag, portal_ui::statusColor(s.status));
+      // The dot and the tag stay the service's own status; "~" in the impact colour is the overlay.
+      addRow(capacity, G_DOT, portal_ui::statusColor(s.status), s.name, tag, portal_ui::statusColor(s.status),
+             portal::serviceImpacted(d, i));
     }
     // Only unhealthy services the portal left out are worth a "+N more" (a portal older than 1.11.0
     // never sends the OK ones).
@@ -376,9 +384,18 @@ void drawRow(uint8_t index) {
   else if (r.glyph == G_MAINT) tft.drawString("M", 7, y + 2, 2);
 
   tft.setTextDatum(TL_DATUM);
-  tft.setTextPadding(TEXT_W);
+  int16_t nameX = TEXT_X, nameW = TEXT_W;
+  if (r.impacted) {
+    tft.fillRect(TEXT_X, y, MARK_W, ROW_H, TFT_BLACK);
+    tft.setTextPadding(0);
+    tft.setTextColor(portal_ui::IMPACT, TFT_BLACK);
+    tft.drawString("~", TEXT_X, y + 2, 2);
+    nameX += MARK_W;
+    nameW -= MARK_W;
+  }
+  tft.setTextPadding(nameW);
   tft.setTextColor(TFT_WHITE, TFT_BLACK);
-  tft.drawString(r.text, TEXT_X, y + 2, 2);
+  tft.drawString(r.text, nameX, y + 2, 2);
   tft.setTextDatum(TR_DATUM);
   tft.setTextPadding(TAG_W);
   tft.setTextColor(r.tagColor, TFT_BLACK);
