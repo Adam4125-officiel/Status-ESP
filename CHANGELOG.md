@@ -5,6 +5,15 @@ All notable changes to this project are documented in this file. The format foll
 changes the first, second and third number, and what a `-rc.N` pre-release is) is in
 [docs/releasing.md](docs/releasing.md).
 
+## [1.3.0] - 2026-12-19
+
+Promoted from `1.3.0-rc.1` (the same build with a new version string) after the owner tested it end to end on their
+device against Status-Portal 2.2.0. Needs Status-Portal 2.2.0 or newer for the marker; against an older portal it
+behaves exactly as 1.2.0.
+
+### Added
+- See 1.3.0-rc.1 below: the violet `~` marker for services that a maintenance impacts.
+
 ## [1.3.0-rc.1] - 2026-12-19
 
 Release candidate, not yet tested on the device. **Needs Status-Portal 2.2.0 or newer for the new marker** (release the

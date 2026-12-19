@@ -27,8 +27,10 @@ Founding constraints:
 - The stock files on the device (images, settings, Wi-Fi) stay untouched.
 
 ## 2. Current state (handover)
-- **1.3.0-rc.1 (branch `feat/maintenance-impact`, draft PR into `main`, not yet released) adds the maintenance impact
-  marker.** Status-Portal 2.2.0 knows that a service is *impacted* when something it depends on, transitively, is in
+- **1.3.0 is the current stable release (2026-12-19)**, promoted from `1.3.0-rc.1` (same build, new version string)
+  after the owner tested it on the device with Status-Portal 2.2.0 (PR #7 merged). **Installed on the owner's device:
+  1.3.0-rc.1.** It adds the maintenance impact
+  marker. Status-Portal 2.2.0 knows that a service is *impacted* when something it depends on, transitively, is in
   maintenance (display only: the service's own status is unchanged, usually operational). The firmware adds `impact=1`
   to the request it already makes and reads one optional field of the `services` section, `"imp":[0,3,7]`: the 0-based
   positions in that section's `items` of the impacted services. The Status-Portal screen draws a violet `~`
@@ -37,9 +39,9 @@ Founding constraints:
   >= 2.2.0 for the marker; against an older portal the parameter is ignored, no `imp` comes, and the screen is exactly
   what 1.2.0 drew** (no error, `portal_ok` untouched). Release order: portal 2.2.0 first, then this firmware. Size:
   `firmware.bin` 513,712 bytes (+608 against 1.2.0, about 6.3 KB of flash left), static RAM 42,756 (+20); the answer
-  is still capped at `MAX_BODY` = 9,216 (the portal's worst case with `impact=1` measures 9,031). **Not verified on
-  the real device**: how the `~` looks on the glass and against a real 2.2.0 portal; only PC tests and a build.
-- **1.2.0 is the current stable release (2026-11-16)**, promoted from `1.2.0-rc.1` (same build, new version string)
+  is still capped at `MAX_BODY` = 9,216 (the portal's worst case with `impact=1` measures 9,031). Verified by the owner on
+  the real device against a real 2.2.0 portal (2026-12-19).
+- **1.2.0 was the stable release before it (2026-11-16)**, promoted from `1.2.0-rc.1` (same build, new version string)
   after the owner installed it on the device (through 1.1.2-rc.1's new `/update` handler) and said both updates seem
   good. It contains everything in 1.1.2. Web interface: album pictures are resized to 240x240 baseline JPEGs in the
   browser before upload, a "Check for updates" button (the browser asks GitHub, the device has no TLS), a "Try"
