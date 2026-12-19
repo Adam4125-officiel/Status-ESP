@@ -27,6 +27,18 @@ Founding constraints:
 - The stock files on the device (images, settings, Wi-Fi) stay untouched.
 
 ## 2. Current state (handover)
+- **1.3.0-rc.1 (branch `feat/maintenance-impact`, draft PR into `main`, not yet released) adds the maintenance impact
+  marker.** Status-Portal 2.2.0 knows that a service is *impacted* when something it depends on, transitively, is in
+  maintenance (display only: the service's own status is unchanged, usually operational). The firmware adds `impact=1`
+  to the request it already makes and reads one optional field of the `services` section, `"imp":[0,3,7]`: the 0-based
+  positions in that section's `items` of the impacted services. The Status-Portal screen draws a violet `~`
+  (`portal_ui::IMPACT`, RGB565 `0xE21F`) ahead of the name of each of them, in the row's own place; the dot and the
+  tag keep the service's status colour (status stays the status; the marker is an overlay). **Needs Status-Portal
+  >= 2.2.0 for the marker; against an older portal the parameter is ignored, no `imp` comes, and the screen is exactly
+  what 1.2.0 drew** (no error, `portal_ok` untouched). Release order: portal 2.2.0 first, then this firmware. Size:
+  `firmware.bin` 513,712 bytes (+608 against 1.2.0, about 6.3 KB of flash left), static RAM 42,756 (+20); the answer
+  is still capped at `MAX_BODY` = 9,216 (the portal's worst case with `impact=1` measures 9,031). **Not verified on
+  the real device**: how the `~` looks on the glass and against a real 2.2.0 portal; only PC tests and a build.
 - **1.2.0 is the current stable release (2026-11-16)**, promoted from `1.2.0-rc.1` (same build, new version string)
   after the owner installed it on the device (through 1.1.2-rc.1's new `/update` handler) and said both updates seem
   good. It contains everything in 1.1.2. Web interface: album pictures are resized to 240x240 baseline JPEGs in the
@@ -447,6 +459,17 @@ Status-Portal client (0.4.0, `portal*.{h,cpp}`, `screen_portal.cpp`, `screen_res
   the screens show less (four disks, no GPU, no latency, no Jellyfin band, services that are not
   operational only). A new field therefore never needs a firmware release to stay compatible, but a firmware
   that wants one needs the portal released first.
+- **Maintenance impact (1.3.0, portal >= 2.2.0).** The request also carries `impact=1`. The `services` section
+  may then hold `"imp":[0,3,7]`: ascending 0-based positions in **that section's `items` as the portal sent them**,
+  present only when at least one listed item is impacted, no names. `readServices()` collects the positions into a
+  16-byte local bit set and stores one bit per *kept* service (`Summary::services.impacted`, 5 bytes, read with
+  `portal::serviceImpacted(d, i)`). The position counts every item the portal sent, including one this firmware
+  skips for a status it does not know, so the bit lands on the right service. A missing, empty, non-array, out of
+  range or non-integer `imp` is ignored without an error. `screen_portal.cpp` draws `~` in `portal_ui::IMPACT` in a
+  10 px cell ahead of the name (the name loses 10 px of its 152) and the row signature includes it, so the marker
+  appears and goes away by redrawing that one row. The `imp` field is only sent with `services=all` for an
+  operational service. Compact answers carry no names, so the marker cannot say *which* dependency is in maintenance
+  (`detail=full` has `impacted_by`, which the display never asks for).
 - **Size.** The answer is read whole into a String (`BodySink`, capped at `MAX_BODY` = 9 KB, the portal's
   worst case with all three parameters and the VMs is about 8.9 KB - without the VMs 7.7 KB), then parsed by ArduinoJson without a filter into
   `Summary` (about 3.1 KB static, `portal::cache`). The request needs the GIF decoder to be closed (it is,
@@ -580,7 +603,7 @@ there, not here; when something ships, remove it from `ROADMAP.md` (the changelo
 exists). Check every idea against the 520,000-byte limit and the memory rule first.
 
 ## 15. Resuming work (read this first if you are a new session)
-1. **State.** `main` holds 1.2.0, stable (section 2). Read section 2, then `git log --oneline -15`,
+1. **State.** `main` holds 1.2.0, stable; `feat/maintenance-impact` holds 1.3.0-rc.1 (section 2). Read section 2, then `git log --oneline -15`,
    `CHANGELOG.md` and `ROADMAP.md`. Nothing is half-done on a branch unless `git branch -a` says so.
 2. **Toolchain** (project-local, created by `bash tools/setup.sh`, git-ignored): build with
    `PLATFORMIO_CORE_DIR=$PWD/.pio-core .venv/bin/pio run`, check the image with

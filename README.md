@@ -106,6 +106,10 @@ server on your local network:
    rotation, or let the alert mode switch to them. A device that was already set up does not get the new
    themes in its rotation by itself: tick them in **Settings**.
 
+With Status-Portal **2.2.0 or newer** (Status-ESP 1.3.0 or newer), a service that depends on something that is in
+maintenance gets a violet `~` ahead of its name on the Status-Portal screen. Its own status and colour are unchanged: the
+marker only says that a maintenance may disturb it. With an older portal nothing changes.
+
 ## Going back to the stock firmware
 Upload the official GeekMagic `.bin` to `/update`. See [docs/recovery.md](docs/recovery.md).
 
