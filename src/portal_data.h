@@ -1,6 +1,7 @@
 // The Status-Portal answer, parsed into plain fixed-size structs, and the parser.
 //
-// Contract: Status-Portal 1.10.0 or newer, GET /api/device/summary (schema version 1; 1.11.1 for the VMs). The
+// Contract: Status-Portal 1.10.0 or newer, GET /api/device/summary (schema version 1; 1.11.1 for the VMs, 2.2.0 for
+// the maintenance impact marker). The
 // answer is compact JSON of at most 4096 bytes (9 KB with every extension asked for) whose every list and string
 // has a fixed cap; the structs below
 // have room for exactly those caps, so nothing here allocates and a hostile or newer portal cannot
@@ -138,6 +139,9 @@ struct Summary {
     uint16_t total, operational, slow, degraded, maintenance, down;
     uint8_t n;
     Service items[MAX_SERVICE_ITEMS];
+    // One bit per stored item, set when the service depends on something in maintenance (portal >= 2.2.0, asked
+    // for with impact=1; display only, its status is what it was). All clear against an older portal.
+    uint8_t impacted[(MAX_SERVICE_ITEMS + 7) / 8];
   } services;
 
   struct {
@@ -228,6 +232,11 @@ inline const char *statusName(uint8_t s) {
 
 // Jellyfin is transcoding or running a scheduled task.
 inline bool jellyfinBusy(const Summary &d) { return d.jellyfin.transcodes || d.jellyfin.taskN; }
+
+// Is stored service `i` impacted by a maintenance it depends on? (Never, against a portal older than 2.2.0.)
+inline bool serviceImpacted(const Summary &d, uint8_t i) {
+  return i < MAX_SERVICE_ITEMS && (d.services.impacted[i >> 3] >> (i & 7)) & 1;
+}
 
 // Worse of two statuses.
 inline uint8_t worse(uint8_t a, uint8_t b) { return a > b ? a : b; }

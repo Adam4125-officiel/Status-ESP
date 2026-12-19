@@ -97,6 +97,20 @@ NOINLINE uint8_t severity(JsonVariantConst o, const char *key) {
   return i ? (uint8_t)(i - 1) : (uint8_t)SEV_OK;
 }
 
+// "imp":[0,3,7] (portal >= 2.2.0, asked for with impact=1): positions in the portal's own `items` list of the
+// services that depend on something in maintenance. Collected as one bit per position (positions below 128; a
+// bigger one cannot name a service this firmware keeps), so a missing, empty, non-array or hostile `imp` just
+// leaves every bit clear and nothing is stored but those 16 bytes.
+NOINLINE void readImpacted(JsonVariantConst o, uint8_t *bits) {
+  for (JsonVariantConst v : member(o, "imp").as<JsonArrayConst>()) {
+    if (!v.is<float>()) continue;
+    const float f = v.as<float>();
+    if (!(f >= 0.0f && f < 128.0f)) continue;   // also false for NaN
+    const uint8_t at = (uint8_t)f;
+    if ((float)at == f) bits[at >> 3] |= (uint8_t)(1u << (at & 7));
+  }
+}
+
 void readServices(JsonVariantConst o, Summary &out) {
   out.services.present = true;
   out.services.total = count(o, "total");
@@ -105,13 +119,20 @@ void readServices(JsonVariantConst o, Summary &out) {
   out.services.degraded = count(o, "degraded");
   out.services.maintenance = count(o, "maintenance");
   out.services.down = count(o, "down");
+  uint8_t imp[16] = {0};
+  readImpacted(o, imp);
+  uint8_t position = 0;   // in the portal's list: an item skipped below still counts, `imp` counts it too
   for (JsonVariantConst it : items(o)) {
+    const uint8_t at = position < 255 ? position++ : position;
     if (out.services.n >= MAX_SERVICE_ITEMS) break;
     Service &s = out.services.items[out.services.n];
     copyText(it, "name", s.name, sizeof(s.name));
     s.status = statusOf(it, "status");
     if (s.status == ST_UNKNOWN) continue;   // operational ones come with services=all (portal >= 1.11.0)
     s.ms = count(it, "ms");
+    if (at < 128 && (imp[at >> 3] >> (at & 7)) & 1) {
+      out.services.impacted[out.services.n >> 3] |= (uint8_t)(1u << (out.services.n & 7));
+    }
     out.services.n++;
   }
 }
